@@ -75,7 +75,9 @@ func (r *Runner) Shutdown() error {
 
 func (r *Runner) JobFunc(jobName string, test bool) func() {
 	failStrategy := r.Config.Jobs[jobName].FailStrategy
-	if !test && failStrategy.Retry != nil {
+	if failStrategy == nil {
+		return r.normalJobFunc(jobName)
+	} else if !test && failStrategy.Retry != nil {
 		runId, err := r.db.Run.Create(jobName)
 		if err != nil {
 			r.L.L.Err(fmt.Errorf("failed creating retries for job '%s'. Falling back to normal job", jobName)).Msg("failed creating retries")
@@ -86,7 +88,6 @@ func (r *Runner) JobFunc(jobName string, test bool) func() {
 		r.L.L.Err(fmt.Errorf("fail strategy halt is not yet implemented (job '%s')", jobName)).Msg("fail strategy halt not implemented")
 		return r.normalJobFunc(jobName)
 	} else {
-		// default fail strategy is continue
 		return r.normalJobFunc(jobName)
 	}
 }
@@ -179,9 +180,6 @@ func (r *Runner) runJob(jobName string, notifFailure FailureNotifier, jobLogger 
 		if !job.OnlyNotifyOnFail {
 			send := r.Notif.UseService(r.getNotifierForJob(jobName, false))
 			send(fmt.Sprintf("job '%s' executed", jobName), "Job executed successfully")
-			if err != nil {
-				r.L.L.Err(fmt.Errorf("sending notification: %w", jobName, err)).Msg("sending notification failed")
-			}
 		}
 	}
 
@@ -245,7 +243,7 @@ func (r *Runner) runCommandLocally(jobName string) (error, string, string) {
 	cmd := r.Config.Jobs[jobName].Command
 	parsed, err := r.p.Parse(strings.NewReader(cmd))
 	if err != nil {
-		return fmt.Errorf("parsing command: %w", jobName, err), "", ""
+		return fmt.Errorf("parsing command for job '%s': %w", jobName, err), "", ""
 	}
 	stdoutWriter := &strings.Builder{}
 	var stderrWriter StringWriter
@@ -297,7 +295,10 @@ func (r *Runner) runCommandRemotely(jobName string) (error, string, string) {
 
 func (r *Runner) getRemoteForJob(jobName string) (string, *config.Remote) {
 	remoteName := r.Config.Jobs[jobName].RemoteName
-	remote := r.Config.Remotes[remoteName]
+	remote, exists := r.Config.Remotes[remoteName]
+	if !exists {
+		return remoteName, nil
+	}
 	return remoteName, &remote
 }
 
